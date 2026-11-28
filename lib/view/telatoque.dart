@@ -281,39 +281,58 @@ class _TelaToqueState extends State<TelaToque> {
               final dataInseminacao =
                   _obterDataInseminacao(vaca);
 
-              return ListTile(
-                leading: Image.asset(
-                  imagemAnimal,
-                  width: 40,
-                  height: 40,
-                  fit: BoxFit.contain,
-                  color: Colors.orange,
+              return Card(
+                margin: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
                 ),
-                title: Text(
-                  nome,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
+                elevation: 2,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: ListTile(
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 8,
                   ),
-                ),
-                subtitle: Text(
-                  'Brinco: $brinco - Insem.: '
-                  '$dataInseminacao',
-                ),
-                trailing: const Icon(
-                  Icons.arrow_forward_ios,
-                  size: 16,
-                ),
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => FormularioToque(
-                        vaca: vaca,
-                        id: doc.id,
-                      ),
+                  leading: Image.asset(
+                    imagemAnimal,
+                    width: 46,
+                    height: 46,
+                    fit: BoxFit.contain,
+                    color: Colors.orange,
+                  ),
+                  title: Text(
+                    nome,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
                     ),
-                  );
-                },
+                  ),
+                  subtitle: Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      'Brinco: $brinco\nÚltima inseminação: $dataInseminacao',
+                    ),
+                  ),
+                  isThreeLine: true,
+                  trailing: const Icon(
+                    Icons.arrow_forward_ios,
+                    size: 16,
+                    color: Colors.orange,
+                  ),
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => FormularioToque(
+                          vaca: vaca,
+                          id: doc.id,
+                        ),
+                      ),
+                    );
+                  },
+                ),
               );
             },
           );

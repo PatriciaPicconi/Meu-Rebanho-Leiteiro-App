@@ -32,9 +32,6 @@ class _DetalheHistoricoState extends State<DetalheHistorico> {
   List<String> _filhosIds = [];
   List<String> _filhosNaoCadastrados = [];
   bool _relacoesInicializadas = false;
-  bool _mostrarGraficoProducao = false;
-  bool _mostrarGraficoPartos = false;
-  bool _mostrarListaProducaoOutros = false;
 
   static const String _naoCadastrado = '__nao_cadastrado__';
 
@@ -142,107 +139,43 @@ class _DetalheHistoricoState extends State<DetalheHistorico> {
   Future<void> _selecionarFilhos(
     List<QueryDocumentSnapshot<Map<String, dynamic>>> animais,
   ) async {
-    final selecionados = List<String>.from(_filhosIds);
-
-    final naoCadastradosController = TextEditingController(
-      text: _filhosNaoCadastrados.join(', '),
-    );
-
-    final resultado = await showDialog<List<dynamic>>(
+    final resultado = await showDialog<_ResultadoFilhos>(
       context: context,
-      builder: (dialogContext) {
-        final temporarios = List<String>.from(selecionados);
-
-        return StatefulBuilder(
-          builder: (context, setDialogState) => AlertDialog(
-            title: const Text('Selecionar filhos'),
-            content: SizedBox(
-              width: double.maxFinite,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (animais.isEmpty)
-                      const Text(
-                        'Não há outros animais cadastrados para selecionar.',
-                      ),
-                    ...animais.map((doc) {
-                      final dados = doc.data();
-                      final nome = (dados['nome'] ?? 'Sem nome').toString();
-                      final brinco = (dados['brinco'] ?? '--').toString();
-
-                      return CheckboxListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(nome),
-                        subtitle: Text('Brinco: $brinco'),
-                        value: temporarios.contains(doc.id),
-                        onChanged: (marcado) {
-                          setDialogState(() {
-                            if (marcado == true) {
-                              if (!temporarios.contains(doc.id)) {
-                                temporarios.add(doc.id);
-                              }
-                            } else {
-                              temporarios.remove(doc.id);
-                            }
-                          });
-                        },
-                      );
-                    }),
-                    const Divider(),
-                    const Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        'Filhos não cadastrados ou que não estão mais na propriedade',
-                        style: TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: naoCadastradosController,
-                      maxLines: 2,
-                      decoration: const InputDecoration(
-                        hintText: 'Informe nomes separados por vírgula',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                child: const Text('Cancelar'),
-              ),
-              ElevatedButton(
-                onPressed: () => Navigator.pop(
-                  dialogContext,
-                  [temporarios, naoCadastradosController.text],
-                ),
-                child: const Text('Confirmar'),
-              ),
-            ],
-          ),
-        );
-      },
+      barrierDismissible: false,
+      builder: (_) => _DialogSelecionarFilhos(
+        animais: animais,
+        selecionadosIniciais: _filhosIds,
+        nomesExternosIniciais: _filhosNaoCadastrados,
+      ),
     );
 
-    naoCadastradosController.dispose();
-
-    if (resultado == null || !mounted) return;
+    if (!mounted || resultado == null) return;
 
     setState(() {
-      _filhosIds = List<String>.from(resultado[0] as List);
-      _filhosNaoCadastrados = (resultado[1] as String)
-          .split(',')
-          .map((e) => e.trim())
-          .where((e) => e.isNotEmpty)
-          .toList();
+      _filhosIds = resultado.idsInternos;
+      _filhosNaoCadastrados = _normalizarNomesExternos(
+        resultado.nomesExternos,
+      );
     });
   }
 
+  List<String> _normalizarNomesExternos(String texto) {
+    final nomes = texto
+        .split(RegExp(r'[,;\n\r]+'))
+        .map((nome) => nome.trim().replaceAll(RegExp(r'\s+'), ' '))
+        .where((nome) => nome.isNotEmpty);
+
+    final unicos = <String>[];
+    final vistos = <String>{};
+
+    for (final nome in nomes) {
+      if (vistos.add(nome.toLowerCase())) unicos.add(nome);
+    }
+    return unicos;
+  }
+
   Future<void> _salvarFilhos() async {
+    if (!mounted || _salvandoFilhos) return;
     setState(() => _salvandoFilhos = true);
 
     try {
@@ -268,14 +201,17 @@ class _DetalheHistoricoState extends State<DetalheHistorico> {
         }
       }
 
-      nomes.addAll(_filhosNaoCadastrados);
+      final nomesExternosNormalizados = _normalizarNomesExternos(
+        _filhosNaoCadastrados.join(','),
+      );
+      nomes.addAll(nomesExternosNormalizados);
 
       await FirebaseFirestore.instance
           .collection('vacas')
           .doc(widget.vacaId)
           .update({
         'filhosIds': _filhosIds,
-        'filhosNaoCadastrados': _filhosNaoCadastrados,
+        'filhosNaoCadastrados': nomesExternosNormalizados,
         'filhos': nomes.isEmpty ? '' : nomes.join(', '),
         'dataAtualizacao': FieldValue.serverTimestamp(),
       });
@@ -531,279 +467,266 @@ class _DetalheHistoricoState extends State<DetalheHistorico> {
     );
   }
 
-  Widget _graficoProducao(
-    List<QueryDocumentSnapshot<Map<String, dynamic>>> animais,
-  ) {
-    final dados = animais.map((doc) {
-      final registro = doc.data();
-      final valorBruto = registro['producao_leite_mes'];
+  DateTime? _mesAnoParaData(dynamic valor) {
+    final texto = (valor ?? '').toString().trim();
+    final partes = texto.split('/');
+    if (partes.length != 2) return null;
+    final mes = int.tryParse(partes[0]);
+    final ano = int.tryParse(partes[1]);
+    if (mes == null || ano == null || mes < 1 || mes > 12) return null;
+    return DateTime(ano, mes);
+  }
 
-      final litros = valorBruto is num
-          ? valorBruto.toDouble()
-          : double.tryParse(
-                  (valorBruto ?? '0').toString().replaceAll(',', '.'),
-                ) ??
-                0.0;
+  String _rotuloMes(DateTime data) {
+    const meses = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun',
+      'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+    return '${meses[data.month - 1]}/${data.year.toString().substring(2)}';
+  }
 
-      return {
-        'id': doc.id,
-        'nome': (registro['nome'] ?? 'Sem nome').toString(),
-        'brinco': (registro['brinco'] ?? '--').toString(),
-        'litros': litros < 0 ? 0.0 : litros,
-      };
-    }).toList()
-      ..sort(
-        (a, b) => (b['litros'] as double)
-            .compareTo(a['litros'] as double),
-      );
+  Widget _graficoProducaoMensal(Map<String, dynamic> dados) {
+    final raw = dados['historicoProducaoLeite'];
+    final registros = raw is List
+        ? raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e))
+            .map((e) {
+              final data = _mesAnoParaData(e['mesAno']);
+              final litros = e['litros'] is num
+                  ? (e['litros'] as num).toDouble()
+                  : double.tryParse((e['litros'] ?? '').toString().replaceAll(',', '.'));
+              if (data == null || litros == null || litros < 0) return null;
+              return {'data': data, 'litros': litros};
+            }).whereType<Map<String, dynamic>>().toList()
+        : <Map<String, dynamic>>[];
 
-    if (dados.isEmpty) {
-      return const Padding(
-        padding: EdgeInsets.all(16),
-        child: Text('Ainda não há animais cadastrados para comparar.'),
+    registros.sort((a, b) => (a['data'] as DateTime).compareTo(b['data'] as DateTime));
+
+    if (registros.isEmpty) {
+      return const Card(
+        child: Padding(
+          padding: EdgeInsets.all(16),
+          child: Text('Registre a produção de pelo menos um mês para visualizar a evolução do animal.'),
+        ),
       );
     }
 
-    final maior = dados
-        .map((e) => e['litros'] as double)
-        .fold<double>(0, (a, b) => a > b ? a : b);
-
+    final valores = registros.map((e) => (e['litros'] as double)).toList();
+    final maior = valores.reduce((a, b) => a > b ? a : b);
     final maxY = maior <= 0 ? 10.0 : maior * 1.2;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'Comparação da produção mensal (litros)',
-          style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
-        ),
-        const SizedBox(height: 12),
-        SizedBox(
-          height: (dados.length * 52.0).clamp(180.0, 420.0),
-          child: BarChart(
-            BarChartData(
-              maxY: maxY,
-              minY: 0,
-              alignment: BarChartAlignment.spaceAround,
-              gridData: FlGridData(
-                show: true,
-                drawVerticalLine: false,
-              ),
-              borderData: FlBorderData(show: false),
-              titlesData: FlTitlesData(
-                topTitles: const AxisTitles(
-                  sideTitles: SideTitles(showTitles: false),
-                ),
-                rightTitles: const AxisTitles(
-                  sideTitles: SideTitles(showTitles: false),
-                ),
-                bottomTitles: const AxisTitles(
-                  sideTitles: SideTitles(showTitles: false),
-                ),
-                leftTitles: AxisTitles(
-                  sideTitles: SideTitles(
-                    showTitles: true,
-                    reservedSize: 42,
-                    getTitlesWidget: (value, meta) => Text(
-                      value.toInt().toString(),
-                      style: const TextStyle(fontSize: 10),
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Evolução da produção leiteira',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.purple)),
+            const SizedBox(height: 4),
+            Text('Comparação mensal do mesmo animal (litros)',
+                style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+            const SizedBox(height: 18),
+            SizedBox(
+              height: 230,
+              child: LineChart(
+                LineChartData(
+                  minY: 0,
+                  maxY: maxY,
+                  gridData: FlGridData(show: true, drawVerticalLine: false),
+                  borderData: FlBorderData(show: false),
+                  titlesData: FlTitlesData(
+                    topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                    rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                    leftTitles: AxisTitles(
+                      sideTitles: SideTitles(
+                        showTitles: true, reservedSize: 42,
+                        getTitlesWidget: (v, meta) => Text(v.toInt().toString(),
+                            style: const TextStyle(fontSize: 10)),
+                      ),
+                    ),
+                    bottomTitles: AxisTitles(
+                      sideTitles: SideTitles(
+                        showTitles: true, reservedSize: 34,
+                        interval: registros.length > 6 ? (registros.length / 5).ceilToDouble() : 1,
+                        getTitlesWidget: (v, meta) {
+                          final i = v.toInt();
+                          if (i < 0 || i >= registros.length) return const SizedBox.shrink();
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Text(_rotuloMes(registros[i]['data'] as DateTime),
+                                style: const TextStyle(fontSize: 9)),
+                          );
+                        },
+                      ),
                     ),
                   ),
-                ),
-              ),
-              barGroups: List.generate(dados.length, (index) {
-                final item = dados[index];
-                final atual = item['id'] == widget.vacaId;
-                final litros = item['litros'] as double;
-
-                return BarChartGroupData(
-                  x: index,
-                  barRods: [
-                    BarChartRodData(
-                      toY: litros,
-                      color: atual
-                          ? Colors.purple
-                          : Colors.blueGrey.shade300,
-                      width: 18,
-                      borderRadius: const BorderRadius.vertical(
-                        top: Radius.circular(4),
-                      ),
+                  lineTouchData: LineTouchData(
+                    touchTooltipData: LineTouchTooltipData(
+                      getTooltipItems: (spots) => spots.map((spot) {
+                        final item = registros[spot.x.toInt()];
+                        return LineTooltipItem(
+                          '${_rotuloMes(item['data'] as DateTime)}\n${(item['litros'] as double).toStringAsFixed(1)} L',
+                          const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                        );
+                      }).toList(),
+                    ),
+                  ),
+                  lineBarsData: [
+                    LineChartBarData(
+                      spots: List.generate(registros.length,
+                          (i) => FlSpot(i.toDouble(), valores[i])),
+                      isCurved: true,
+                      color: Colors.purple,
+                      barWidth: 3,
+                      dotData: FlDotData(show: true),
+                      belowBarData: BarAreaData(show: true, color: Colors.purple.withOpacity(0.12)),
                     ),
                   ],
-                );
-              }),
-              barTouchData: BarTouchData(
-                enabled: true,
-                touchTooltipData: BarTouchTooltipData(
-                  getTooltipItem: (
-                    group,
-                    groupIndex,
-                    rod,
-                    rodIndex,
-                  ) {
-                    final item = dados[group.x];
-                    final atual = item['id'] == widget.vacaId;
-
-                    return BarTooltipItem(
-                      '${item['nome']}${atual ? ' (selecionado)' : ''}\n${rod.toY.toStringAsFixed(1)} L',
-                      const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    );
-                  },
                 ),
               ),
             ),
-          ),
+          ],
         ),
-        const SizedBox(height: 8),
-      ],
+      ),
     );
   }
 
-    Widget _graficoPartos(
-    List<QueryDocumentSnapshot<Map<String, dynamic>>> animais,
-  ) {
-    int inteiro(dynamic valor) {
-      if (valor is num) return valor.toInt();
-      return int.tryParse((valor ?? '0').toString()) ?? 0;
+  Widget _graficoReprodutivoMensal(Map<String, dynamic> dados) {
+    final raw = dados['historicoToques'];
+    final registros = raw is List ? raw.whereType<Map>().toList() : <Map>[];
+    final Map<DateTime, Map<String, int>> porMes = {};
+
+    for (final registro in registros) {
+      final dataRaw = registro['dataToque'] ?? registro['data'] ?? registro['dataExameToque'];
+      DateTime? data;
+      if (dataRaw is Timestamp) {
+        final d = dataRaw.toDate();
+        data = DateTime(d.year, d.month);
+      } else if (dataRaw is DateTime) {
+        data = DateTime(dataRaw.year, dataRaw.month);
+      } else {
+        final texto = (dataRaw ?? '').toString().trim();
+        final iso = DateTime.tryParse(texto);
+        if (iso != null) {
+          data = DateTime(iso.year, iso.month);
+        } else {
+          final partes = texto.split('/');
+          if (partes.length == 3) {
+            final d = int.tryParse(partes[0]);
+            final m = int.tryParse(partes[1]);
+            final y = int.tryParse(partes[2]);
+            if (d != null && m != null && y != null && m >= 1 && m <= 12) {
+              data = DateTime(y, m);
+            }
+          }
+        }
+      }
+      if (data == null) continue;
+
+      final resultado = (registro['resultado'] ?? registro['statusResultado'] ?? '').toString().toLowerCase();
+      final sucesso = registro['resultado'] == true ||
+          resultado.contains('prenhe') || resultado.contains('sucesso');
+      final falha = registro['resultado'] == false ||
+          resultado.contains('vazia') || resultado.contains('falha');
+      if (!sucesso && !falha) continue;
+
+      porMes.putIfAbsent(data, () => {'sucesso': 0, 'falha': 0});
+      porMes[data]![sucesso ? 'sucesso' : 'falha'] =
+          (porMes[data]![sucesso ? 'sucesso' : 'falha'] ?? 0) + 1;
     }
 
-    final dados = animais.map((doc) {
-      final registro = doc.data();
-      final sucessos = inteiro(registro['partos_sucesso']);
-      final falhos = inteiro(registro['partos_falhos']);
-      final prenhezesSalvas = inteiro(registro['quantidade_prenhez']);
-
-      return <String, dynamic>{
-        'id': doc.id,
-        'nome': (registro['nome'] ?? 'Sem nome').toString(),
-        'brinco': (registro['brinco'] ?? '--').toString(),
-        'prenhezes': prenhezesSalvas > 0
-            ? prenhezesSalvas
-            : sucessos + falhos,
-        'sucessos': sucessos,
-        'falhos': falhos,
-      };
-    }).toList()
-      ..sort((a, b) {
-        final totalA = (a['sucessos'] as int) + (a['falhos'] as int);
-        final totalB = (b['sucessos'] as int) + (b['falhos'] as int);
-        return totalB.compareTo(totalA);
-      });
-
-    if (dados.isEmpty) {
-      return const Padding(
-        padding: EdgeInsets.all(16),
-        child: Text('Ainda não há animais cadastrados para comparar.'),
+    final meses = porMes.keys.toList()..sort();
+    if (meses.isEmpty) {
+      return const Card(
+        child: Padding(
+          padding: EdgeInsets.all(16),
+          child: Text('Ainda não há exames de toque com data e resultado suficientes para gerar a evolução reprodutiva mensal.'),
+        ),
       );
     }
 
-    final maior = dados.fold<int>(0, (maiorAtual, item) {
-      final sucessos = item['sucessos'] as int;
-      final falhos = item['falhos'] as int;
-      final maximo = sucessos > falhos ? sucessos : falhos;
-      return maximo > maiorAtual ? maximo : maiorAtual;
+    final maior = meses.fold<int>(0, (atual, mes) {
+      final valores = porMes[mes]!;
+      final total = (valores['sucesso'] ?? 0) + (valores['falha'] ?? 0);
+      return total > atual ? total : atual;
     });
-    final maxY = maior == 0 ? 1.0 : (maior + 1).toDouble();
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'Partos por animal: sucesso x falha',
-          style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
-        ),
-        const SizedBox(height: 8),
-        const Wrap(
-          spacing: 16,
-          runSpacing: 6,
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _LegendaParto(cor: Colors.green, texto: 'Sucesso'),
-            _LegendaParto(cor: Colors.red, texto: 'Falho'),
-          ],
-        ),
-        const SizedBox(height: 12),
-        SizedBox(
-          height: (dados.length * 58.0).clamp(200.0, 440.0),
-          child: BarChart(
-            BarChartData(
-              maxY: maxY,
-              minY: 0,
-              alignment: BarChartAlignment.spaceAround,
-              groupsSpace: 12,
-              gridData: FlGridData(show: true, drawHorizontalLine: true, drawVerticalLine: false),
-              borderData: FlBorderData(show: false),
-              titlesData: FlTitlesData(
-                topTitles: const AxisTitles(
-                  sideTitles: SideTitles(showTitles: false),
-                ),
-                rightTitles: const AxisTitles(
-                  sideTitles: SideTitles(showTitles: false),
-                ),
-                bottomTitles: const AxisTitles(
-                  sideTitles: SideTitles(showTitles: false),
-                ),
-                leftTitles: AxisTitles(
-                  sideTitles: SideTitles(
-                    showTitles: true,
-                    interval: 1,
-                    reservedSize: 32,
-                    getTitlesWidget: (value, meta) => Text(
-                      value.toInt().toString(),
-                      style: const TextStyle(fontSize: 10),
+            const Text('Acompanhamento reprodutivo mensal',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.purple)),
+            const SizedBox(height: 4),
+            Text('Resultados dos exames do mesmo animal',
+                style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+            const SizedBox(height: 10),
+            const Wrap(spacing: 16, children: [
+              _LegendaParto(cor: Colors.green, texto: 'Prenhez confirmada'),
+              _LegendaParto(cor: Colors.red, texto: 'Sem prenhez confirmada'),
+            ]),
+            const SizedBox(height: 14),
+            SizedBox(
+              height: 240,
+              child: BarChart(
+                BarChartData(
+                  minY: 0,
+                  maxY: (maior + 1).toDouble(),
+                  alignment: BarChartAlignment.spaceAround,
+                  gridData: FlGridData(show: true, drawVerticalLine: false),
+                  borderData: FlBorderData(show: false),
+                  titlesData: FlTitlesData(
+                    topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                    rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                    leftTitles: AxisTitles(
+                      sideTitles: SideTitles(
+                        showTitles: true, reservedSize: 28, interval: 1,
+                        getTitlesWidget: (v, meta) => Text(v.toInt().toString(),
+                            style: const TextStyle(fontSize: 10)),
+                      ),
+                    ),
+                    bottomTitles: AxisTitles(
+                      sideTitles: SideTitles(
+                        showTitles: true, reservedSize: 36,
+                        getTitlesWidget: (v, meta) {
+                          final i = v.toInt();
+                          if (i < 0 || i >= meses.length) return const SizedBox.shrink();
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Text(_rotuloMes(meses[i]),
+                                style: const TextStyle(fontSize: 9)),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                  barGroups: List.generate(meses.length, (i) {
+                    final item = porMes[meses[i]]!;
+                    return BarChartGroupData(x: i, barsSpace: 4, barRods: [
+                      BarChartRodData(toY: (item['sucesso'] ?? 0).toDouble(),
+                          color: Colors.green, width: 10, borderRadius: BorderRadius.circular(3)),
+                      BarChartRodData(toY: (item['falha'] ?? 0).toDouble(),
+                          color: Colors.red, width: 10, borderRadius: BorderRadius.circular(3)),
+                    ]);
+                  }),
+                  barTouchData: BarTouchData(
+                    touchTooltipData: BarTouchTooltipData(
+                      getTooltipItem: (group, groupIndex, rod, rodIndex) {
+                        final item = porMes[meses[group.x]]!;
+                        final valor = rodIndex == 0 ? item['sucesso'] : item['falha'];
+                        return BarTooltipItem(
+                          '${_rotuloMes(meses[group.x])}\n${rodIndex == 0 ? 'Prenhe' : 'Vazia'}: $valor',
+                          const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                        );
+                      },
                     ),
                   ),
                 ),
               ),
-              barGroups: List.generate(dados.length, (index) {
-                final item = dados[index];
-                return BarChartGroupData(
-                  x: index,
-                  barsSpace: 4,
-                  barRods: [
-                    BarChartRodData(
-                      toY: (item['sucessos'] as int).toDouble(),
-                      color: Colors.green,
-                      width: 10,
-                      borderRadius: const BorderRadius.vertical(
-                        top: Radius.circular(3),
-                      ),
-                    ),
-                    BarChartRodData(
-                      toY: (item['falhos'] as int).toDouble(),
-                      color: Colors.red,
-                      width: 10,
-                      borderRadius: const BorderRadius.vertical(
-                        top: Radius.circular(3),
-                      ),
-                    ),
-                  ],
-                );
-              }),
-              barTouchData: BarTouchData(
-                enabled: true,
-                touchTooltipData: BarTouchTooltipData(
-                  getTooltipItem: (group, groupIndex, rod, rodIndex) {
-                    final item = dados[group.x];
-                    final tipo = rodIndex == 0 ? 'Sucesso' : 'Falho';
-                    return BarTooltipItem(
-                      '${item['nome']}\n$tipo: ${rod.toY.toInt()}',
-                      const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    );
-                  },
-                ),
-              ),
             ),
-          ),
+          ],
         ),
-        const SizedBox(height: 8),
-
-      ],
+      ),
     );
   }
 
@@ -1217,6 +1140,8 @@ class _DetalheHistoricoState extends State<DetalheHistorico> {
                     ],
                     const SizedBox(height: 20),
                     _secaoProducaoMensal(dados),
+                    const SizedBox(height: 12),
+                    _graficoProducaoMensal(dados),
                     const SizedBox(height: 16),
                     _campoEditavel(
                       titulo: 'Produção de Leite Deste Mês (Litros)',
@@ -1270,128 +1195,11 @@ class _DetalheHistoricoState extends State<DetalheHistorico> {
                       partosFalhos,
                     ),
                     const SizedBox(height: 30),
-                    const Text('Comparação da produção de leite', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.purple, fontSize: 16)),
-                    const SizedBox(height: 8),
-                    _graficoProducao(todosAnimais),
-                    Card(
-                      margin: EdgeInsets.zero,
-                      child: Column(
-                        children: [
-                          ListTile(
-                            title: const Text(
-                              'Informações de produção das outras vacas',
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                color: Colors.purple,
-                              ),
-                            ),
-                            trailing: Icon(
-                              _mostrarListaProducaoOutros
-                                  ? Icons.keyboard_arrow_up
-                                  : Icons.keyboard_arrow_down,
-                              color: Colors.purple,
-                            ),
-                            onTap: () => setState(() {
-                              _mostrarListaProducaoOutros =
-                                  !_mostrarListaProducaoOutros;
-                            }),
-                          ),
-                          if (_mostrarListaProducaoOutros)
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                              child: Column(
-                                children: todosAnimais
-                                    .where((animal) =>
-                                        animal.id != widget.vacaId &&
-                                        !_ehTouro(animal.data()))
-                                    .map((animal) {
-                                  final animalDados = animal.data();
-                                  final valor = animalDados['producao_leite_mes'];
-                                  final litros = valor is num
-                                      ? valor.toDouble()
-                                      : double.tryParse(
-                                            (valor ?? '0').toString(),
-                                          ) ??
-                                          0.0;
-                                  return ListTile(
-                                    dense: true,
-                                    title: Text(
-                                      '${animalDados['nome'] ?? 'Sem nome'} '
-                                      '(brinco ${animalDados['brinco'] ?? '--'})',
-                                    ),
-                                    trailing: Text('${litros.toStringAsFixed(1)} L'),
-                                  );
-                                }).toList(),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    _graficoPartos(todosAnimais),
-                    Card(
-                      margin: EdgeInsets.zero,
-                      child: Column(
-                        children: [
-                          ListTile(
-                            title: const Text(
-                              'Informações reprodutivas das outras vacas',
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                color: Colors.purple,
-                              ),
-                            ),
-                            trailing: Icon(
-                              _mostrarGraficoPartos
-                                  ? Icons.keyboard_arrow_up
-                                  : Icons.keyboard_arrow_down,
-                              color: Colors.purple,
-                            ),
-                            onTap: () => setState(() {
-                              _mostrarGraficoPartos = !_mostrarGraficoPartos;
-                            }),
-                          ),
-                          if (_mostrarGraficoPartos)
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                              child: Column(
-                                children: todosAnimais
-                                    .where((animal) =>
-                                        animal.id != widget.vacaId &&
-                                        !_ehTouro(animal.data()))
-                                    .map((animal) {
-                                  final animalDados = animal.data();
-                                  final quantidade = animalDados['quantidade_prenhez'];
-                                  final sucessoValor = animalDados['partos_sucesso'];
-                                  final falhaValor = animalDados['partos_falhos'];
-                                  final prenhezes = quantidade is num
-                                      ? quantidade.toInt()
-                                      : int.tryParse((quantidade ?? '0').toString()) ?? 0;
-                                  final sucessos = sucessoValor is num
-                                      ? sucessoValor.toInt()
-                                      : int.tryParse((sucessoValor ?? '0').toString()) ?? 0;
-                                  final falhas = falhaValor is num
-                                      ? falhaValor.toInt()
-                                      : int.tryParse((falhaValor ?? '0').toString()) ?? 0;
-                                  return ListTile(
-                                    dense: true,
-                                    title: Text(
-                                      '${animalDados['nome'] ?? 'Sem nome'} '
-                                      '(brinco ${animalDados['brinco'] ?? '--'})',
-                                    ),
-                                    subtitle: Text(
-                                      'Prenhezes: $prenhezes | Partos com sucesso: '
-                                      '$sucessos | Falhas: $falhas',
-                                    ),
-                                  );
-                                }).toList(),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 20),
                     _cartaoHistoricoToques(dados),
+                    const SizedBox(height: 12),
+                    _graficoReprodutivoMensal(dados),
+
                   ],
                 ),
               );
@@ -1399,6 +1207,128 @@ class _DetalheHistoricoState extends State<DetalheHistorico> {
           );
         },
       ),
+    );
+  }
+}
+
+
+class _ResultadoFilhos {
+  final List<String> idsInternos;
+  final String nomesExternos;
+
+  const _ResultadoFilhos({
+    required this.idsInternos,
+    required this.nomesExternos,
+  });
+}
+
+class _DialogSelecionarFilhos extends StatefulWidget {
+  final List<QueryDocumentSnapshot<Map<String, dynamic>>> animais;
+  final List<String> selecionadosIniciais;
+  final List<String> nomesExternosIniciais;
+
+  const _DialogSelecionarFilhos({
+    required this.animais,
+    required this.selecionadosIniciais,
+    required this.nomesExternosIniciais,
+  });
+
+  @override
+  State<_DialogSelecionarFilhos> createState() =>
+      _DialogSelecionarFilhosState();
+}
+
+class _DialogSelecionarFilhosState extends State<_DialogSelecionarFilhos> {
+  late final TextEditingController _nomesController;
+  late final Set<String> _selecionados;
+
+  @override
+  void initState() {
+    super.initState();
+    _nomesController = TextEditingController(
+      text: widget.nomesExternosIniciais.join(', '),
+    );
+    _selecionados = widget.selecionadosIniciais.toSet();
+  }
+
+  @override
+  void dispose() {
+    _nomesController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Selecionar filhos'),
+      content: SizedBox(
+        width: double.maxFinite,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (widget.animais.isEmpty)
+                const Text(
+                  'Não há outros animais cadastrados para selecionar.',
+                ),
+              ...widget.animais.map((doc) {
+                final dados = doc.data();
+                final nome = (dados['nome'] ?? 'Sem nome').toString();
+                final brinco = (dados['brinco'] ?? '--').toString();
+                return CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(nome),
+                  subtitle: Text('Brinco: $brinco'),
+                  value: _selecionados.contains(doc.id),
+                  onChanged: (marcado) {
+                    setState(() {
+                      if (marcado == true) {
+                        _selecionados.add(doc.id);
+                      } else {
+                        _selecionados.remove(doc.id);
+                      }
+                    });
+                  },
+                );
+              }),
+              const Divider(),
+              const Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'Filhos não cadastrados ou que não estão mais na propriedade',
+                  style: TextStyle(fontWeight: FontWeight.w600),
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: _nomesController,
+                maxLines: 3,
+                textCapitalization: TextCapitalization.words,
+                decoration: const InputDecoration(
+                  hintText: 'Informe nomes separados por vírgula',
+                  helperText: 'Também é possível separar os nomes por linha.',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancelar'),
+        ),
+        ElevatedButton(
+          onPressed: () => Navigator.of(context).pop(
+            _ResultadoFilhos(
+              idsInternos: _selecionados.toList(),
+              nomesExternos: _nomesController.text,
+            ),
+          ),
+          child: const Text('Confirmar'),
+        ),
+      ],
     );
   }
 }

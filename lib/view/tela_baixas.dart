@@ -24,6 +24,23 @@ class _TelaBaixasState extends State<TelaBaixas> {
 
   String? get _usuarioId => FirebaseAuth.instance.currentUser?.uid;
 
+  String _formatarMotivoBaixa(dynamic motivo) {
+    final texto = (motivo ?? 'Não informado').toString().trim();
+    final normalizado = texto.toLowerCase();
+    if (normalizado == 'morreu' ||
+        normalizado == 'morte' ||
+        normalizado == 'morta' ||
+        normalizado == 'morto' ||
+        normalizado == 'falecimento' ||
+        normalizado == 'falecida' ||
+        normalizado == 'falecido') {
+      return 'Óbito';
+    }
+    return texto.isEmpty ? 'Não informado' : texto;
+  }
+
+
+
   @override
   void dispose() {
     _searchController.dispose();
@@ -205,8 +222,7 @@ class _TelaBaixasState extends State<TelaBaixas> {
                     final vaca = <String, String>{
                       'id': (dados['brinco'] ?? '').toString(),
                       'nome': (dados['nome'] ?? 'Sem nome').toString(),
-                      'motivo': (dados['motivoBaixa'] ?? 'Não informado')
-                          .toString(),
+                      'motivo': _formatarMotivoBaixa(dados['motivoBaixa']),
                       'observacao':
                           (dados['observacaoBaixa'] ?? '').toString(),
                       'foto': (dados['foto'] ?? '').toString(),

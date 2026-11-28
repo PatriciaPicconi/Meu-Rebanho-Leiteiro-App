@@ -191,7 +191,7 @@ class _TelaDetalheVacaState extends State<TelaDetalheVaca> {
     );
   }
 
-  Widget _linhaInformacao(String titulo, String valor, IconData icone) {
+  Widget _linhaInformacao(String titulo, String valor, IconData icone, {String? imagemAsset}) {
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       padding: const EdgeInsets.all(14),
@@ -202,7 +202,16 @@ class _TelaDetalheVacaState extends State<TelaDetalheVaca> {
       ),
       child: Row(
         children: [
-          Icon(icone, color: Colors.green),
+          if (imagemAsset != null)
+            Image.asset(
+              imagemAsset,
+              width: 22,
+              height: 22,
+              fit: BoxFit.contain,
+              color: Colors.green,
+            )
+          else
+            Icon(icone, color: Colors.green),
           const SizedBox(width: 12),
           Expanded(
             flex: 2,
@@ -327,6 +336,7 @@ class _TelaDetalheVacaState extends State<TelaDetalheVaca> {
             "Último toque",
             (dados['ultimoExameToque'] ?? '').toString(),
             Icons.front_hand,
+            imagemAsset: 'assets/img/toque.png',
           ),
       ],
     );

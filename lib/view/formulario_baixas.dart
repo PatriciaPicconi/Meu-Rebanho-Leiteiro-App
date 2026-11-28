@@ -232,14 +232,14 @@ class _FormularioBaixasState extends State<FormularioBaixas> {
                       const Text('Vendida'),
                       const SizedBox(width: 20),
                       Radio<String>(
-                        value: 'Morreu',
+                        value: 'Óbito',
                         groupValue: _situacao,
                         activeColor: Colors.brown,
                         onChanged: (valor) {
                           setState(() => _situacao = valor);
                         },
                       ),
-                      const Text('Morreu'),
+                      const Text('Óbito'),
                     ],
                   ),
 

@@ -16,7 +16,11 @@ bool _ehVacaAtivaParaHistorico(Map<String, dynamic> dados) {
 
   final statusBaixa = (dados['statusBaixa'] ?? '').toString().trim().toLowerCase();
   final motivoBaixa = (dados['motivoBaixa'] ?? '').toString().trim().toLowerCase();
-  const termosBaixa = ['morte', 'morta', 'morto', 'falecida', 'falecido', 'venda', 'vendida', 'vendido', 'baixada', 'baixado'];
+  const termosBaixa = [
+      'morte', 'morta', 'morto', 'falecida', 'falecido',
+      'óbito', 'obito', 'venda', 'vendida', 'vendido',
+      'baixada', 'baixado'
+    ];
   if (termosBaixa.contains(statusBaixa) || termosBaixa.contains(motivoBaixa)) {
     return false;
   }
@@ -55,6 +59,7 @@ class _TelaHistoricoState extends State<TelaHistorico> {
       Color corIcone,
       Widget tela, {
       bool usarImagem = false,
+      String? caminhoImagem,
     }) {
     return TextButton(
       onPressed: () => Navigator.pushReplacement(
@@ -64,15 +69,21 @@ class _TelaHistoricoState extends State<TelaHistorico> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          usarImagem
-          ? Image.asset(
-              'assets/img/animal.png',
-              width: 22,
-              height: 22,
-              fit: BoxFit.contain,
-              /*color: Colors.purple,*/
-            )
-          : Icon(icone, color: corIcone, size: 22),
+          caminhoImagem != null
+              ? Image.asset(
+                  caminhoImagem,
+                  width: 22,
+                  height: 22,
+                  fit: BoxFit.contain,
+                )
+              : usarImagem
+                  ? Image.asset(
+                      'assets/img/animal.png',
+                      width: 22,
+                      height: 22,
+                      fit: BoxFit.contain,
+                    )
+                  : Icon(icone, color: corIcone, size: 22),
           const SizedBox(height: 4),
           Text(
             label,
@@ -317,10 +328,11 @@ class _TelaHistoricoState extends State<TelaHistorico> {
 
               _botaoMenu(
                 context,
-                Icons.front_hand,
+                null,
                 "TOQUE",
                 Colors.orange,
                 const TelaToque(),
+                caminhoImagem: 'assets/img/toque.png',
               ),
 
               _botaoMenu(
